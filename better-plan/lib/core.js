@@ -304,6 +304,7 @@ function repairRounds(state) {
         return true
       })
       if (items.length === 0 && entry.kind !== 'requirement' && entry.kind !== 'report') continue
+      if (entry.kind === 'report' && TEMPLATE_LINE.test(String(entry.text ?? '').trim())) continue
       const batch = (per.get(entry.kind) ?? 0) + 1
       per.set(entry.kind, batch)
       timeline.push({ ...entry, round: index + 1, batch, items })
@@ -572,16 +573,23 @@ export function confirmAll(state, input, settings) {
  * The execution report closes a round: the agent finished implementing a
  * confirmed plan and told the user what it did.
  */
+const TEMPLATE_LINE = /^\s*(已提出 \d+ 条问题待回复|已发布 \d+ 条计划待确认)/
+
 export function recordReport(state, text) {
   const next = cloneState(state)
   if (next.roundDone) return { ok: false }
+  // Only the turn right after a plan confirmation can produce a report.
+  if (!next.awaitingReport) return { ok: false }
+  const body = textOf(text, 4000).trim()
+  if (body.length < 12) return { ok: false }
+  if (TEMPLATE_LINE.test(body)) return { ok: false }
   if (!next.timeline.some((entry) => entry.round === next.round && entry.kind === 'plan')) return { ok: false }
   if (next.plan.length === 0 || next.plan.some((item) => item.status === 'pending')) return { ok: false }
   if (next.decisions.some((item) => item.status === 'pending')) return { ok: false }
   if (next.awaitingFollowup) return { ok: false }
   next.awaitingReport = false
   next.roundDone = true
-  appendEntry(next, 'report', [], { text: textOf(text, 4000) })
+  appendEntry(next, 'report', [], { text: body })
   next.revision = state.revision + 1
   return { ok: true, state: next, round: next.round }
 }

@@ -311,7 +311,7 @@ test('confirming questions never finishes a round that already had a plan', () =
   state = publishPlan(state, [{ id: 'P1', title: 'step', detail: 'd' }], settings).state
   state = confirmAll(state, { answers: {} }, settings).state
   assert.equal(state.awaitingReport, true)
-  state = recordReport(state, 'done').state
+  state = recordReport(state, '执行报告：本轮已完成，无改动。').state
   // A new question batch in the next cycle: confirming it must not finish it.
   state = publishDecisions(state, [{ id: 'Q9', title: 'next', question: 'q', options: ['a'] }], settings).state
   state = confirmAll(state, { answers: {} }, settings).state
@@ -361,7 +361,7 @@ test('a plan settled alongside a requirement still waits for its report', () => 
   state = publishDecisions(state, [{ id: 'Q9', title: 'q', question: 'q', options: ['a'] }], settings).state
   state = confirmAll(state, { answers: {} }, settings).state
   assert.equal(state.awaitingReport, true)
-  state = recordReport(state, '执行报告').state
+  state = recordReport(state, '执行报告：本轮已完成，无改动。').state
   assert.equal(state.roundDone, true)
 })
 
@@ -370,7 +370,7 @@ test('the execution report records whenever the round is settled', () => {
   state = confirmAll(state, { answers: {} }, settings).state
   state = publishPlan(state, [{ id: 'P1', title: 'step', detail: 'd' }], settings).state
   state = confirmAll(state, { answers: {} }, settings).state
-  const recorded = recordReport(state, '执行报告')
+  const recorded = recordReport(state, '执行报告：本轮已完成，无改动。')
   assert.equal(recorded.ok, true)
   assert.equal(recorded.state.roundDone, true)
   assert.equal(recorded.state.timeline.at(-1).kind, 'report')
@@ -407,7 +407,7 @@ test('a requirement submitted after the report starts a new round', () => {
   state = confirmAll(state, { answers: {} }, settings).state
   state = publishPlan(state, [{ id: 'P1', title: 'step', detail: 'd' }], settings).state
   state = confirmAll(state, { answers: {} }, settings).state
-  state = recordReport(state, 'done').state
+  state = recordReport(state, '执行报告：本轮已完成，无改动。').state
   const out = confirmAll(state, { extra: '下一个需求' }, settings).state
   assert.equal(out.round, 2)
   assert.equal(out.decisions.length, 0)
