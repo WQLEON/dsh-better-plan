@@ -315,7 +315,7 @@ window.__ModuleLoader__.load({
         if (busy) return
         setBusy(true)
         try {
-          const result = await feature.setEnabled(!enabled, tokenRef.current)
+          const result = await feature.setEnabled(!enabled, tokenRef.current, sessionId)
           if (typeof result === 'boolean') setEnabled(result)
         } finally { setBusy(false) }
       }
@@ -919,30 +919,6 @@ window.__ModuleLoader__.load({
               })
             })))
       }
-      const shownIdsOf = (kind) => new Set(
-        entries.filter((entry) => entry.kind === kind)
-          .flatMap((entry) => (entry.items || []).map((item) => item.id)),
-      )
-      const shownDecisionIds = shownIdsOf('questions')
-      const shownPlanIds = shownIdsOf('plan')
-      const carryDecisions = isCurrent ? decisions.filter((item) => !shownDecisionIds.has(item.id)) : []
-      const carryPlan = isCurrent ? plan.filter((item) => !shownPlanIds.has(item.id)) : []
-      const carryBlock = carryDecisions.length > 0 || carryPlan.length > 0
-        ? h('div', { key: 'carry', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-            carryDecisions.length > 0
-              ? h('div', { style: { ...dividerStyle, color: KIND_STYLE.questions.line } }, T.questions)
-              : null,
-            ...carryDecisions.map((item) => h(ItemCard, {
-              key: 'carry-d-' + item.id, item, kind: 'decision', draft: drafts[item.id], onDraft,
-            })),
-            carryPlan.length > 0
-              ? h('div', { style: { ...dividerStyle, color: KIND_STYLE.plan.line } }, T.plan)
-              : null,
-            ...carryPlan.map((item) => h(ItemCard, {
-              key: 'carry-p-' + item.id, item, kind: 'plan', draft: drafts[item.id], onDraft,
-            })))
-        : null
-
       const announcement = state
         ? `${pendingTotal} ${T.unanswered}`
         : ''
@@ -1057,8 +1033,7 @@ window.__ModuleLoader__.load({
                 [
                   ...decisions.map((d) => h(ItemCard, { key: 'd-' + d.id, item: d, kind: 'decision', draft: drafts[d.id], onDraft, readOnly: !isCurrent })),
                   ...plan.map((p) => h(ItemCard, { key: 'p-' + p.id, item: p, kind: 'plan', draft: drafts[p.id], onDraft, readOnly: !isCurrent })),
-                ]),
-          carryBlock
+                ])
         ),
 
         ),
@@ -1145,8 +1120,8 @@ window.__ModuleLoader__.load({
         }
 
         const feature = {
-          async setEnabled(next, token) {
-            const result = await request(ROUTE_TOGGLE, { method: 'POST', token, body: { enabled: next } })
+          async setEnabled(next, token, sessionId) {
+            const result = await request(ROUTE_TOGGLE, { method: 'POST', token, sessionId, body: { enabled: next } })
             return result.ok && result.data ? result.data.enabled === true : undefined
           },
         }

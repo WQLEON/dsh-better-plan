@@ -188,7 +188,7 @@ test('tools publish into the calling agent\'s session only', async () => {
 })
 
 test('the plan tool refuses to skip the asking phase', async () => {
-  const b = boot()
+  const b = boot({ minTotal: 3 })
   const planTool = b.tools.get('better_plan_publish')
   const agent = { session: { id: 'session-gate' } }
   const refused = await planTool.execute({ kind: 'plan', items: [{ id: 'P1', title: 's', detail: 'd' }] }, { agent })
@@ -240,7 +240,7 @@ test('confirmations are not delivered while the feature is off', async () => {
 
   const toggled = await b.call('/plugins/better-plan/toggle', fakeReq({
     method: 'POST',
-    headers: headers({ 'content-type': 'application/json', 'x-better-plan-token': token }),
+    headers: headers({ 'content-type': 'application/json', 'x-better-plan-token': token, 'x-better-plan-session': 'session-off' }),
     body: { enabled: false },
   }))
   assert.equal(toggled.status, 200)
@@ -266,7 +266,7 @@ test('the discipline section is empty while the feature is off', async () => {
   assert.match(text(), /You are operating with better-plan/)
   await b.call('/plugins/better-plan/toggle', fakeReq({
     method: 'POST',
-    headers: headers({ 'content-type': 'application/json', 'x-better-plan-token': token }),
+    headers: headers({ 'content-type': 'application/json', 'x-better-plan-token': token, 'x-better-plan-session': 'session-prompt' }),
     body: { enabled: false },
   }))
   assert.equal(text(), '')
@@ -427,7 +427,7 @@ test('a short factual answer never raises the note', async () => {
   assert.doesNotMatch(prompts[0].text({ scope: agent }), /NOTE:/)
 })
 
-test('the /better-plan and /better-plan-off commands are the icon twins', async () => {
+test('the /better-plan command toggles the session mode', async () => {
   const b = boot()
   const sessionId = 'session-command'
   const prompts = []
@@ -439,7 +439,7 @@ test('the /better-plan and /better-plan-off commands are the icon twins', async 
   const text = () => prompts[0].text({ scope: agent })
 
   assert.match(text(), /You are operating with better-plan/)
-  b.commands.get('better-plan-off').handler({ agent, rawInput: '' })
+  b.commands.get('better-plan').handler({ agent, rawInput: '' })
   assert.equal(text(), '')
   b.commands.get('better-plan').handler({ agent, rawInput: '' })
   assert.match(text(), /You are operating with better-plan/)
@@ -462,7 +462,8 @@ test('a session gets the full discipline once per on-period, then a reminder', a
   assert.doesNotMatch(second, /You are operating with better-plan/)
 
   // Off and on again starts a new period, so the full text comes back once.
-  b.commands.get('better-plan-off').handler({ agent, rawInput: '' })
+  b.commands.get('better-plan').handler({ agent, rawInput: '' })
+  assert.equal(text(), '')
   b.commands.get('better-plan').handler({ agent, rawInput: '' })
   assert.match(text(), /You are operating with better-plan/)
 

@@ -55,10 +55,15 @@ test('plan is refused while questions are pending', () => {
   assert.equal(out.code, 'questions_pending')
 })
 
-test('plan is refused before any question round exists', () => {
-  const out = publishPlan(emptyState(), [{ id: 'P1', title: 's', detail: 'd' }], settings)
+test('plan is refused before any question round exists when minTotal > 0', () => {
+  const out = publishPlan(emptyState(), [{ id: 'P1', title: 's', detail: 'd' }], { ...settings, minTotal: 3 })
   assert.equal(out.ok, false)
   assert.equal(out.code, 'no_answers')
+})
+
+test('with minTotal 0 a plan may be published without questions', () => {
+  const out = publishPlan(emptyState(), [{ id: 'P1', title: 's', detail: 'd' }], settings)
+  assert.equal(out.ok, true)
 })
 
 test('plan is refused while a follow-up requirement is unanswered', () => {
@@ -417,10 +422,10 @@ test('a requirement submitted after the report starts a new round', () => {
   assert.equal(out.awaitingFollowup, true)
 })
 
-test('an explicitly empty answer settles without a follow-up', () => {
+test('an explicitly empty answer stays unanswered', () => {
   const state = publishDecisions(emptyState(), questions(2), settings).state
   const out = confirmAll(state, { answers: { Q1: '', Q2: 'A' } }, settings)
-  assert.equal(out.state.decisions[0].status, 'confirmed')
+  assert.equal(out.state.decisions[0].status, 'pending')
   assert.equal(out.state.decisions[0].answer, '')
   assert.equal(out.state.decisions[1].answer, 'A')
   assert.equal(out.customAnswers.length, 0)

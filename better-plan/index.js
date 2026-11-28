@@ -158,8 +158,6 @@ export function apply(ctx, config) {
   }
   if (settings.maxPerBatch < settings.minPerBatch) settings.maxPerBatch = settings.minPerBatch
 
-  // The toggle is a property of the running app, not of one conversation.
-  let enabled = settings.defaultEnabled
   // The token every mutating request must present. Handed out by GET /state and
   // only readable same-origin, so a cross-site page cannot forge a mutation.
   const instanceToken = randomUUID()
@@ -178,18 +176,18 @@ export function apply(ctx, config) {
   const lastUserMessage = new Map()
   const NOTICE_TTL_MS = 10 * 60 * 1000
   const NOTICE_TEXT = 'NOTE: your previous reply wrote questions or plan content in chat without publishing. Publish with the panel tools; in chat reply only with the one-sentence template.'
-  // Two-tier injection: a session gets the full discipline once per icon-on
-  // period, then a short reminder. Turning the icon off ends the period, so the
-  // next activation injects the full text again.
-  const fullInjected = new Map()
-  let modeGeneration = 0
+  // Two-tier injection per session: the first request of an activation gets the
+  // full discipline, later ones a short reminder. Nothing about this is persisted.
+  const injectedFull = new Set()
   const REMINDER_TEXT = 'BP reminder: publish questions and plans with the panel tools; in chat reply only with the one-sentence template; ids continue Q/P and confirmed items are never re-asked.'
-  const disciplineActive = (sessionId) => Boolean(sessionId) && enabled
-  const setEnabled = (value) => {
-    if (enabled === value) return
-    enabled = value
-    modeGeneration += 1
-    fullInjected.clear()
+  const modeOf = (sessionRaw) => sessionState(sessionKey(sessionRaw)).bpMode
+  const setSessionMode = (sessionRaw, value) => {
+    const key = sessionKey(sessionRaw)
+    const current = sessionState(key)
+    if (current.bpMode === value) return false
+    injectedFull.delete(key)
+    commitState(key, { ...current, bpMode: value, revision: current.revision + 1 })
+    return true
   }
 
   const registerDisposer = (disposable) => {
@@ -219,9 +217,14 @@ export function apply(ctx, config) {
 
   const loadState = (key) => {
     try {
-      return hydrateState(JSON.parse(readFileSync(stateFile(key), 'utf8')))
+      const raw = JSON.parse(readFileSync(stateFile(key), 'utf8'))
+      const state = hydrateState(raw)
+      if (!Object.prototype.hasOwnProperty.call(raw, 'bpMode')) state.bpMode = settings.defaultEnabled
+      return state
     } catch {
-      return emptyState()
+      const fresh = emptyState()
+      fresh.bpMode = settings.defaultEnabled
+      return fresh
     }
   }
   const sessionState = (key) => {
@@ -270,7 +273,7 @@ export function apply(ctx, config) {
       ok: true,
       session: session.raw || null,
       sessionScoped: session.key !== DEFAULT_SESSION,
-      enabled,
+      enabled: state.bpMode,
       revision: state.revision,
       mode: state.mode,
       round: state.round,
@@ -333,8 +336,11 @@ export function apply(ctx, config) {
 
   const wakeAgent = (feedback, sessionRaw) => {
     if (!feedback) return false
-    // With the feature switched off the panel must not put words in a turn.
-    if (!enabled) return false
+    // With the mode switched off the panel must not put words in a turn.
+    const targetMode = typeof sessionRaw === 'string' && sessionRaw.trim()
+      ? sessionState(sessionKey(sessionRaw)).bpMode
+      : false
+    if (!targetMode) return false
     const target = typeof sessionRaw === 'string' ? sessionRaw.trim() : ''
     if (!target) return false
     let agent
@@ -361,6 +367,9 @@ export function apply(ctx, config) {
     }
     const key = sessionKey(sessionRaw)
     const state = sessionState(key)
+    if (!state.bpMode) {
+      return { ok: false, code: 'off', message: 'Better Plan mode is off for this session; the user must enable it first.' }
+    }
     if (kind === 'plan') {
       const outcome = publishPlan(state, items, settings)
       if (!outcome.ok) {
@@ -485,7 +494,7 @@ export function apply(ctx, config) {
     try {
       const sessionId = typeof session?.id === 'string' ? session.id : ''
       if (!sessionId || !event || typeof event.type !== 'string') return
-      if (!disciplineActive(sessionId)) return
+      if (!sessionState(sessionKey(sessionId)).bpMode) return
       if (event.type === 'user/message') {
         publishedSinceUser.delete(sessionId)
         // user/message carries the message itself as the event data.
@@ -537,10 +546,12 @@ export function apply(ctx, config) {
       text: (scope) => {
         if (scope?.scope !== agent) return ''
         const sessionId = sessionIdOf(agent)
-        if (!disciplineActive(sessionId)) return ''
-        const notice = sessionId ? noticeFor(sessionId) : ''
-        const full = fullInjected.get(sessionId) !== modeGeneration
-        if (full) fullInjected.set(sessionId, modeGeneration)
+        if (!sessionId) return ''
+        const key = sessionKey(sessionId)
+        if (!sessionState(key).bpMode) return ''
+        const notice = noticeFor(sessionId)
+        const full = !injectedFull.has(key)
+        if (full) injectedFull.add(key)
         const body = full ? disciplines : REMINDER_TEXT
         return notice ? `${body}\n\n${notice}` : body
       },
@@ -590,12 +601,13 @@ export function apply(ctx, config) {
       const mutating = req.method !== 'GET'
       const denied = guard(req, { mutating })
       if (denied) return sendJson(res, denied.status, denied)
-      if (req.method === 'GET') return sendJson(res, 200, { ok: true, enabled, settings, token: instanceToken })
+      const session = requestSession(req, null)
+      if (req.method === 'GET') return sendJson(res, 200, { ok: true, enabled: sessionState(session.key).bpMode, settings, token: instanceToken })
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
       const body = await readBody(req)
       if (typeof body?.enabled !== 'boolean') return sendJson(res, 400, { error: 'enabled must be boolean' })
-      setEnabled(body.enabled)
-      return sendJson(res, 200, { ok: true, enabled, settings })
+      setSessionMode(session.raw, body.enabled)
+      return sendJson(res, 200, { ok: true, enabled: sessionState(session.key).bpMode, settings })
     } catch (error) {
       return sendJson(res, error?.status ?? 500, { error: error?.message ?? String(error) })
     }
@@ -635,6 +647,7 @@ export function apply(ctx, config) {
       const action = typeof body?.action === 'string' ? body.action : ''
 
       if (action === 'publish') {
+        if (!state.bpMode) return sendJson(res, 409, { ok: false, code: 'off', error: 'mode_off', ...view(state, session) })
         const kind = body?.kind === 'plan' ? 'plan' : 'decision'
         if (kind === 'plan') {
           const outcome = publishPlan(state, body?.items ?? body?.decisions, settings)
@@ -654,6 +667,11 @@ export function apply(ctx, config) {
       }
 
       if (action === 'confirmAll') {
+        // Submitting a requirement from the panel counts as using Better Plan.
+        if (body?.extra && !state.bpMode) {
+          state.bpMode = true
+          injectedFull.delete(session.key)
+        }
         const outcome = confirmAll(state, body, settings)
         notices.delete(session.raw)
         const persisted = commitState(session.key, outcome.state)
@@ -737,19 +755,17 @@ export function apply(ctx, config) {
 
   // The commands are the icon's twins: /better-plan turns the mode on,
   // /better-plan-off turns it off, both app-wide.
-  const registerCommand = (name, value) => ctx.commands?.register?.({
-    name,
-    description: value
-      ? '开启更好的计划模式（与输入框图标一致）'
-      : '关闭更好的计划模式（与输入框图标一致）',
-    handler: () => {
-      setEnabled(value)
+  ctx.effect(() => ctx.commands?.register?.({
+    name: 'better-plan',
+    description: '切换当前会话的更好的计划模式（与输入框图标一致）',
+    handler: ({ agent }) => {
+      const sessionRaw = sessionIdOf(agent)
+      if (!sessionRaw) return { kind: 'error', text: 'no session context' }
+      setSessionMode(sessionRaw, !sessionState(sessionKey(sessionRaw)).bpMode)
       return { kind: 'success', text: '' }
     },
-  })
-  ctx.effect(() => registerCommand('better-plan', true), 'better-plan: /better-plan')
-  ctx.effect(() => registerCommand('better-plan-off', false), 'better-plan: /better-plan-off')
+  }), 'better-plan: /better-plan command')
 
-  ctx.logger?.info?.('better-plan: active (enabled=%s, questions=%d-%d, minTotal=%d, session-scoped state)',
-    enabled, settings.minPerBatch, settings.maxPerBatch, settings.minTotal)
+  ctx.logger?.info?.('better-plan: active (session-scoped mode, questions=%d-%d, minTotal=%d)',
+    settings.minPerBatch, settings.maxPerBatch, settings.minTotal)
 }

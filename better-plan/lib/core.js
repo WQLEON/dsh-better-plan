@@ -43,6 +43,8 @@ export function emptyState() {
     extraRequirements: [],
     pendingRequirements: [],
     awaitingFollowup: false,
+    // Better Plan mode for this conversation; off means the plugin is silent.
+    bpMode: false,
     // Highest number ever handed out for each prefix; numbers are never reused.
     counters: { q: 0, p: 0 },
     // Round = one cycle that ends when its last plan is executed. Entries are
@@ -131,10 +133,14 @@ function appendEntry(state, kind, items, extra = {}) {
 
 /** A finished round starts the next one when new content arrives. */
 function startNextRoundIfDone(state) {
-  if (state.roundDone) {
-    state.round += 1
-    state.roundDone = false
-  }
+  if (!state.roundDone) return false
+  state.round += 1
+  state.roundDone = false
+  state.awaitingReport = false
+  state.decisions = []
+  state.plan = []
+  state.pendingRequirements = []
+  return true
 }
 
 function pendingItem(id, shape) {
@@ -263,6 +269,7 @@ export function hydrateState(raw) {
   state.round = clampInt(raw.round, 1, 1e6, 1)
   state.roundDone = raw.roundDone === true
   state.awaitingReport = raw.awaitingReport === true
+  state.bpMode = raw.bpMode === true
   state.timeline = sanitizeTimeline(raw.timeline)
   repairRounds(state)
   state.counters = {
@@ -382,24 +389,24 @@ export function recomputeMode(state, settings) {
 export function publishDecisions(state, items, settings, options = {}) {
   const next = cloneState(state)
   const limit = settings?.maxPerBatch ?? settings?.maxPerRound ?? 10
+  startNextRoundIfDone(next)
   const merged = mergeItems(items, {
     existing: next.decisions,
     counter: next.counters.q,
     limit,
     prefix: 'Q',
   })
+  const knownQuestions = new Set(next.decisions.map((item) => item.id))
   const incomingQuestions = new Set(merged.items.map((item) => item.id))
-  next.decisions = [...merged.items, ...state.decisions.filter((item) => !incomingQuestions.has(item.id))]
+  next.decisions = [...merged.items, ...next.decisions.filter((item) => !incomingQuestions.has(item.id))]
   next.counters = { ...next.counters, q: merged.counter }
   // Publishing a new round answers whatever requirement asked for it.
   next.pendingRequirements = []
   next.awaitingFollowup = false
   // Republishing the same questions must not create a new batch: only items the
   // session has not seen yet are recorded.
-  const knownQuestions = new Set(state.decisions.map((item) => item.id))
   const freshQuestions = merged.items.filter((item) => !knownQuestions.has(item.id))
   if (freshQuestions.length > 0) {
-    startNextRoundIfDone(next)
     const firstBatch = !next.timeline.some((entry) => entry.round === next.round && entry.kind === 'questions')
     if (firstBatch && options?.userMessage) {
       appendEntry(next, 'message', [], { text: textOf(options.userMessage, 2000) })
@@ -443,25 +450,30 @@ export const GATE_MESSAGES = {
  */
 export function publishPlan(state, items, settings) {
   const next = cloneState(state)
+  const minTotal = settings?.minTotal ?? 0
   if (next.awaitingFollowup) return { ok: false, code: 'followup_pending', mode: next.mode }
   if (hasPending(next.decisions)) return { ok: false, code: 'questions_pending', mode: next.mode }
-  if (!settled(next.decisions)) return { ok: false, code: 'no_answers', mode: next.mode }
-  if (confirmedCount(next.decisions) < (settings?.minTotal ?? 0)) return { ok: false, code: 'min_total', mode: next.mode }
+  // The question gate follows the user's settings: with no minimum, a plan may
+  // be published without any question round.
+  if (minTotal > 0) {
+    if (!settled(next.decisions)) return { ok: false, code: 'no_answers', mode: next.mode }
+    if (confirmedCount(next.decisions) < minTotal) return { ok: false, code: 'min_total', mode: next.mode }
+  }
 
+  startNextRoundIfDone(next)
   const merged = mergeItems(items, {
     existing: next.plan,
     counter: next.counters.p,
     limit: MAX_ITEMS,
     prefix: 'P',
   })
+  const knownPlan = new Set(next.plan.map((item) => item.id))
   const incomingPlan = new Set(merged.items.map((item) => item.id))
-  next.plan = [...merged.items, ...state.plan.filter((item) => !incomingPlan.has(item.id))]
+  next.plan = [...merged.items, ...next.plan.filter((item) => !incomingPlan.has(item.id))]
   next.counters = { ...next.counters, p: merged.counter }
   next.mode = 'plan'
-  const knownPlan = new Set(state.plan.map((item) => item.id))
   const freshPlan = merged.items.filter((item) => !knownPlan.has(item.id))
   if (freshPlan.length > 0) {
-    startNextRoundIfDone(next)
     appendEntry(next, 'plan', freshPlan)
   }
   next.revision = state.revision + 1
@@ -515,9 +527,12 @@ export function confirmAll(state, input, settings) {
 
   const settleList = (list, listKind) => list.map((item) => {
     if (item.status !== 'pending') return item
-    count += 1
     const hasAnswer = Object.prototype.hasOwnProperty.call(answers, item.id)
     const picked = answers[item.id]
+    // An explicit empty answer (chose "other" and typed nothing) is not an
+    // answer: keep the item pending instead of falling back to the recommended.
+    if (hasAnswer && typeof picked === 'string' && picked.trim() === '') return item
+    count += 1
     if (hasAnswer && typeof picked === 'string' && picked.trim()) {
       const recommended = defaultAnswerOf(item, listKind)
       // A3 by request: any non-recommended answer — preset option or typed
