@@ -32,7 +32,7 @@ function fakeRes() {
 }
 
 /** Boot the host plugin against a minimal fake Cordis context. */
-function boot(config = {}) {
+function boot(config = {}, host = {}) {
   const handlers = new Map()
   const tools = new Map()
   const sections = []
@@ -66,6 +66,7 @@ function boot(config = {}) {
       },
     },
     agents: { get: (id) => agents.get(id) },
+    connection: host.connection,
     commands: {
       register(def) {
         commands.set(def.name, def)
@@ -96,6 +97,42 @@ async function post(booted, body, extraHeaders = {}) {
     body,
   }))
 }
+
+test('the host connection fence rejects before our own checks run', async () => {
+  const seen = []
+  const connection = {
+    requestRejection(request) {
+      seen.push(request.headers.host)
+      return String(request.headers['x-test-reject']) === '401' ? 401 : undefined
+    },
+  }
+  const b = boot({}, { connection })
+
+  const allowed = await state(b, { 'x-better-plan-session': 'session-fence' })
+  assert.equal(allowed.status, 200, 'an admitted request passes')
+  assert.equal(seen.length, 1, 'the host was consulted')
+  assert.equal(seen[0], '127.0.0.1:58478', 'the host sees the real header bag')
+
+  const denied = await state(b, { 'x-test-reject': '401', 'x-better-plan-session': 'session-fence' })
+  assert.equal(denied.status, 401)
+  assert.match(denied.json.error, /host did not recognize/)
+})
+
+test('a throwing host fence never becomes an open door', async () => {
+  const connection = { requestRejection() { throw new Error('host exploded') } }
+  const b = boot({}, { connection })
+
+  // The fence fell through, so our own loopback rule decides — a non-loopback
+  // Host header is still refused.
+  const denied = await b.call('/plugins/better-plan/state', fakeReq({
+    headers: { host: 'evil.example.com', 'x-better-plan-session': 'session-fence' },
+  }))
+  assert.equal(denied.status, 403)
+
+  // And a loopback request still works, so the plugin stays usable.
+  const ok = await state(b, { 'x-better-plan-session': 'session-fence' })
+  assert.equal(ok.status, 200)
+})
 
 test('state is session scoped', async () => {
   const b = boot()

@@ -296,6 +296,27 @@ export function apply(ctx, config) {
   /* ----------------------------------------------------------------- guards */
 
   const guard = (req, { mutating }) => {
+    // Ask the host first: Connection applies the Host/Origin fence and the
+    // browser credential check that every DSH web route is expected to share.
+    // Absent on hosts without `connection`, in which case the checks below stand
+    // alone; a rejection from the host is final.
+    let rejection
+    try {
+      const connection = ctx.connection
+      if (connection && typeof connection.requestRejection === 'function') {
+        rejection = connection.requestRejection({ headers: req.headers })
+      }
+    } catch {
+      rejection = undefined
+    }
+    if (rejection !== undefined) {
+      return {
+        status: rejection,
+        error: rejection === 401
+          ? 'unauthorized: the host did not recognize this browser credential'
+          : 'forbidden: the host rejected this request origin',
+      }
+    }
     if (!isLoopback(req)) return { status: 403, error: 'forbidden: only loopback requests are served' }
     if (!mutating) return null
     const contentType = String(req.headers['content-type'] || '').toLowerCase()

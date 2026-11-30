@@ -87,6 +87,7 @@ curl -s http://127.0.0.1:<port>/plugins/better-plan/state
 
 ## 状态与隐私
 
+- 两条 Web 路由先调用 `ctx.connection.requestRejection()` 交由 DSH 做 Host/Origin 围栏与浏览器凭据校验，再叠加 loopback、同源与 `x-better-plan-token` 检查；宿主缺少 `connection` 服务时以上自检单独生效。
 - 面板状态按会话保存在 `$DSH_HOME/better-plan/`，一个会话一个文件（含 `revision`），原子写入、写入时请求 0600；Windows 上 POSIX 权限位不生效，实际由用户目录 ACL 决定。
 - 插件卸载后这些文件不会自动删除；确认不再需要后可整目录删除。
 - 纪律文本只在开关打开时注入系统提示；开关关闭后不再注入，确认也不会唤醒智能体。

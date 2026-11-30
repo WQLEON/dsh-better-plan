@@ -2,6 +2,13 @@
 
 本项目的版本变化。版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## 0.11.4 — 2026-12-01
+
+### 安全
+
+- 两条 Web 路由接入宿主准入校验：先调用 `ctx.connection.requestRejection({ headers })`，由 DSH 执行 Host/Origin 围栏与浏览器凭据校验，被拒时直接返回 401/403；宿主未提供 `connection` 或校验抛错时才回落到插件自身的 loopback + token 检查（抛错不会变成放行）。
+- 之后的双层检查保留不变：loopback、写请求的 JSON content-type、`sec-fetch-site`/`origin`、`x-better-plan-token`。
+
 ## 0.11.3 — 2026-11-28
 
 ### 变更
