@@ -2,6 +2,13 @@
 
 本项目的版本变化。版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## 0.11.5 — 2026-12-01
+
+### 变更
+
+- `engines.dsh` 提高为 `>=0.2.3`：路由使用 `ctx.connection.requestRejection()` 做宿主准入校验，声明与该能力匹配的最低版本。
+- 文档同步（README、better-plan-skill README）。
+
 ## 0.11.4 — 2026-12-01
 
 ### 安全
