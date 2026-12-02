@@ -142,7 +142,7 @@ test('state is session scoped', async () => {
   await post(b, {
     action: 'publish',
     kind: 'decision',
-    items: [{ id: 'Q1', title: 'A only', options: [{ text: 'yes', recommended: true }] }],
+    items: [{ id: 'Q1', title: 'A only', options: [{ text: 'yes', recommended: true }, { text: 'alt' }] }],
   }, { 'x-better-plan-session': 'session-a', 'x-better-plan-token': token })
 
   const onlyA = await state(b, { 'x-better-plan-session': 'session-a' })
@@ -200,7 +200,7 @@ test('mutations are refused without a token or with a cross-site request', async
 test('a stale panel revision is refused instead of overwriting newer state', async () => {
   const b = boot()
   const token = (await state(b, { 'x-better-plan-session': SESSION })).json.token
-  await post(b, { action: 'publish', kind: 'decision', items: [{ id: 'Q1', title: 't' }] },
+  await post(b, { action: 'publish', kind: 'decision', items: [{ id: 'Q1', title: 't', options: ['a', 'b'] }] },
     { 'x-better-plan-session': SESSION, 'x-better-plan-token': token })
   const conflict = await post(b, { action: 'reset', revision: 0 },
     { 'x-better-plan-session': SESSION, 'x-better-plan-token': token })
@@ -211,17 +211,60 @@ test('a stale panel revision is refused instead of overwriting newer state', asy
 test('tools publish into the calling agent\'s session only', async () => {
   const b = boot()
   const tool = b.tools.get('better_plan_publish')
-  const noAgent = await tool.execute({ kind: 'decisions', items: [{ id: 'Q1', title: 't' }] }, {})
+  const noAgent = await tool.execute({ kind: 'decisions', items: [{ id: 'Q1', title: 't', options: ['a', 'b'] }] }, {})
   assert.equal(noAgent.ok, false)
   assert.equal(noAgent.code, 'no_session')
 
   const agentA = { session: { id: 'session-tool-a' } }
-  await tool.execute({ kind: 'decisions', items: [{ id: 'Q1', title: 'from tool' }] }, { agent: agentA })
+  await tool.execute({ kind: 'decisions', items: [{ id: 'Q1', title: 'from tool', options: ['a', 'b'] }] }, { agent: agentA })
   const a = await state(b, { 'x-better-plan-session': 'session-tool-a' })
   const z = await state(b, { 'x-better-plan-session': 'session-tool-z' })
   assert.equal(a.json.decisions.length, 1)
   assert.equal(a.json.decisions[0].status, 'pending', 'published items are never pre-confirmed')
   assert.equal(z.json.decisions.length, 0)
+})
+
+test('the tool refuses questions without options and says why', async () => {
+  const b = boot()
+  const tool = b.tools.get('better_plan_publish')
+  const agent = { session: { id: 'session-no-options' } }
+
+  const bare = await tool.execute({ kind: 'decisions', items: [{ id: 'Q1', title: 't' }] }, { agent })
+  assert.equal(bare.ok, false)
+  assert.equal(bare.code, 'missing_options')
+  assert.match(bare.message, /at least two real candidate options/)
+
+  const one = await tool.execute({
+    kind: 'decisions',
+    items: [{ id: 'Q1', title: 't', options: [{ text: 'only', recommended: true }] }],
+  }, { agent })
+  assert.equal(one.ok, false)
+  assert.equal(one.code, 'missing_options')
+
+  const good = await tool.execute({
+    kind: 'decisions',
+    items: [{ id: 'Q1', title: 't', options: ['a', 'b'] }],
+  }, { agent })
+  assert.notEqual(good.ok, false)
+})
+
+test('the tool refuses a reworded duplicate and points at the stored id', async () => {
+  const b = boot()
+  const tool = b.tools.get('better_plan_publish')
+  const agent = { session: { id: 'session-duplicate' } }
+
+  await tool.execute({
+    kind: 'decisions',
+    items: [{ id: 'Q1', title: '要不要加缓存', options: ['加', '不加'] }],
+  }, { agent })
+
+  const again = await tool.execute({
+    kind: 'decisions',
+    items: [{ id: 'Q2', title: '是否要增加缓存', options: ['要', '不要'] }],
+  }, { agent })
+  assert.equal(again.ok, false)
+  assert.equal(again.code, 'duplicate_question')
+  assert.match(again.message, /reuse its existing id/)
 })
 
 test('the plan tool refuses to skip the asking phase', async () => {
@@ -233,7 +276,7 @@ test('the plan tool refuses to skip the asking phase', async () => {
   assert.equal(refused.code, 'no_answers')
 
   const decisionTool = b.tools.get('better_plan_publish')
-  await decisionTool.execute({ kind: 'decisions', items: [{ id: 'Q1', title: 'q', options: [{ text: 'a', recommended: true }] }] }, { agent })
+  await decisionTool.execute({ kind: 'decisions', items: [{ id: 'Q1', title: 'q', options: [{ text: 'a', recommended: true }, { text: 'alt' }] }] }, { agent })
   const stillPending = await planTool.execute({ kind: 'plan', items: [{ id: 'P1', title: 's', detail: 'd' }] }, { agent })
   assert.equal(stillPending.code, 'questions_pending')
 })
@@ -244,7 +287,7 @@ test('confirmation wakes the exact agent with plugin-sourced context', async () 
   await post(b, {
     action: 'publish',
     kind: 'decision',
-    items: [{ id: 'Q1', title: 'q', options: [{ text: 'a', recommended: true }] }],
+    items: [{ id: 'Q1', title: 'q', options: [{ text: 'a', recommended: true }, { text: 'alt' }] }],
   }, { 'x-better-plan-session': 'session-wake', 'x-better-plan-token': token })
 
   const sent = []
@@ -269,7 +312,7 @@ test('confirmations are not delivered while the feature is off', async () => {
   const b = boot()
   const token = (await state(b, { 'x-better-plan-session': 'session-off' })).json.token
   await post(b, {
-    action: 'publish', kind: 'decision', items: [{ id: 'Q1', title: 'q', options: [{ text: 'a', recommended: true }] }],
+    action: 'publish', kind: 'decision', items: [{ id: 'Q1', title: 'q', options: [{ text: 'a', recommended: true }, { text: 'alt' }] }],
   }, { 'x-better-plan-session': 'session-off', 'x-better-plan-token': token })
 
   const sent = []
@@ -330,7 +373,7 @@ test('settings persist in memory and rebuild the injected discipline', async () 
 test('state survives a plugin reload through the per-session file', async () => {
   const first = boot()
   const token = (await state(first, { 'x-better-plan-session': 'session-persist' })).json.token
-  await post(first, { action: 'publish', kind: 'decision', items: [{ id: 'Q1', title: 'persisted' }] },
+  await post(first, { action: 'publish', kind: 'decision', items: [{ id: 'Q1', title: 'persisted', options: ['a', 'b'] }] },
     { 'x-better-plan-session': 'session-persist', 'x-better-plan-token': token })
 
   const second = boot()
@@ -369,8 +412,8 @@ test('republishing questions keeps what the user already confirmed', async () =>
   const token = (await state(b, session)).json.token
   const headers = { ...session, 'x-better-plan-token': token }
   const items = [
-    { id: 'Q1', title: 'one', options: [{ text: 'A', recommended: true }] },
-    { id: 'Q2', title: 'two', options: [{ text: 'A', recommended: true }] },
+    { id: 'Q1', title: 'one', options: [{ text: 'A', recommended: true }, { text: 'alt' }] },
+    { id: 'Q2', title: 'two', options: [{ text: 'A', recommended: true }, { text: 'alt' }] },
   ]
 
   const first = await post(b, { action: 'publish', kind: 'decision', items }, headers)
@@ -396,16 +439,16 @@ test('a changed question keeps its confirmation and answer', async () => {
   const token = (await state(b, session)).json.token
   const headers = { ...session, 'x-better-plan-token': token }
   const items = [
-    { id: 'Q1', title: 'one', options: [{ text: 'A', recommended: true }] },
-    { id: 'Q2', title: 'two', options: [{ text: 'A', recommended: true }] },
+    { id: 'Q1', title: 'one', options: [{ text: 'A', recommended: true }, { text: 'alt' }] },
+    { id: 'Q2', title: 'two', options: [{ text: 'A', recommended: true }, { text: 'alt' }] },
   ]
   await post(b, { action: 'publish', kind: 'decision', items }, headers)
   const revision = (await state(b, session)).json.revision
   await post(b, { action: 'confirmAll', answers: { Q1: 'A', Q2: 'A' }, revision }, headers)
 
   const changed = [
-    { id: 'Q1', title: 'one (revised)', options: [{ text: 'A', recommended: true }] },
-    { id: 'Q2', title: 'two', options: [{ text: 'A', recommended: true }] },
+    { id: 'Q1', title: 'one (revised)', options: [{ text: 'A', recommended: true }, { text: 'alt' }] },
+    { id: 'Q2', title: 'two', options: [{ text: 'A', recommended: true }, { text: 'alt' }] },
   ]
   const nextRevision = (await state(b, session)).json.revision
   const again = await post(b, { action: 'publish', kind: 'decision', items: changed, revision: nextRevision }, headers)
@@ -541,7 +584,7 @@ test('the chat message behind a question batch lands in the timeline first', asy
   }
   const res = await post(b, {
     action: 'publish', kind: 'decision',
-    items: [{ id: 'Q1', title: 'one', options: [{ text: 'A', recommended: true }] }],
+    items: [{ id: 'Q1', title: 'one', options: [{ text: 'A', recommended: true }, { text: 'alt' }] }],
   }, { ...session, 'x-better-plan-token': token })
   assert.equal(res.status, 200)
   assert.equal(res.json.timeline[0].kind, 'message')

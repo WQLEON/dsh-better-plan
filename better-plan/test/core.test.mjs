@@ -11,7 +11,7 @@ const questions = (n = 3, recommended = 'A') => Array.from({ length: n }, (_, i)
   id: `Q${i + 1}`,
   title: `question ${i + 1}`,
   question: `body ${i + 1}`,
-  options: [{ text: recommended, recommended: true }, { text: 'other' }],
+  options: [{ text: recommended, recommended: true }, { text: 'alternative' }],
 }))
 
 const settledQuestions = (n = 3) => {
@@ -215,7 +215,7 @@ test('changed content keeps the confirmation and only flags the item', () => {
 test('new questions continue the Q numbering', () => {
   let state = publishDecisions(emptyState(), questions(3), settings).state
   state = confirmAll(state, { answers: { Q1: 'A', Q2: 'A', Q3: 'A' } }, settings).state
-  const next = [{ id: 'Q4', title: 'new one', options: [{ text: 'A', recommended: true }] }]
+  const next = [{ id: 'Q4', title: 'new one', options: [{ text: 'A', recommended: true }, { text: 'B' }] }]
   const again = publishDecisions(state, next, settings)
   assert.equal(again.state.decisions[0].id, 'Q4')
   assert.equal(again.state.counters.q, 4)
@@ -251,13 +251,88 @@ test('a model that forgot the counter keeps the settled items', () => {
   state = confirmAll(state, { answers: { Q1: 'A', Q2: 'A' } }, settings).state
   // A model that forgot the counter sends two questions as Q1/Q2 again.
   const again = publishDecisions(state, [
-    { id: 'Q1', title: 'brand new', options: [{ text: 'A', recommended: true }] },
-    { id: 'Q2', title: 'also new', options: [{ text: 'A', recommended: true }] },
+    { id: 'Q1', title: 'brand new', options: [{ text: 'A', recommended: true }, { text: 'B' }] },
+    { id: 'Q2', title: 'also new', options: [{ text: 'A', recommended: true }, { text: 'B' }] },
   ], settings)
   assert.deepEqual(again.state.decisions.map((d) => d.id), ['Q1', 'Q2'])
   assert.equal(again.result.updated, 2)
   assert.deepEqual(again.state.decisions.map((d) => d.status), ['confirmed', 'confirmed'])
   assert.deepEqual(again.state.decisions.map((d) => d.answer), ['A', 'A'])
+})
+
+test('a question without candidate options is refused', () => {
+  const none = publishDecisions(emptyState(), [{ id: 'Q1', title: 'no options', question: 'q' }], settings)
+  assert.equal(none.ok, false)
+  assert.equal(none.code, 'missing_options')
+
+  const single = publishDecisions(emptyState(), [
+    { id: 'Q1', title: 'one option', options: [{ text: 'only', recommended: true }] },
+  ], settings)
+  assert.equal(single.ok, false)
+  assert.equal(single.code, 'missing_options')
+
+  const emptyText = publishDecisions(emptyState(), [
+    { id: 'Q1', title: 'blank', options: [{ text: '  ', recommended: true }, { text: '' }] },
+  ], settings)
+  assert.equal(emptyText.ok, false)
+  assert.equal(emptyText.code, 'missing_options')
+})
+
+test('an empty batch is refused', () => {
+  const out = publishDecisions(emptyState(), [], settings)
+  assert.equal(out.ok, false)
+  assert.equal(out.code, 'no_items')
+})
+
+test('re-asking a stored question under a new id and wording is refused', () => {
+  let state = publishDecisions(emptyState(), [{
+    id: 'Q1',
+    title: '要加缓存吗',
+    question: '要不要加缓存？',
+    options: [{ text: '加', recommended: true }, { text: '不加' }],
+  }], settings).state
+  state = confirmAll(state, { answers: { Q1: '加' } }, settings).state
+
+  // Same question, reworded, new id: still a duplicate.
+  const duplicate = publishDecisions(state, [{
+    id: 'Q2',
+    title: '是否要增加缓存',
+    question: '需不需要增加缓存呢',
+    options: [{ text: '要', recommended: true }, { text: '不要' }],
+  }], settings)
+  assert.equal(duplicate.ok, false)
+  assert.equal(duplicate.code, 'duplicate_question')
+})
+
+test('repeating one question twice in a batch is refused', () => {
+  const out = publishDecisions(emptyState(), [
+    { id: 'Q1', title: '加缓存吗', options: ['加', '不加'] },
+    { id: 'Q2', title: '加缓存吗？', options: ['加', '不加'] },
+  ], settings)
+  assert.equal(out.ok, false)
+  assert.equal(out.code, 'duplicate_question')
+})
+
+test('reusing the stored id keeps a republish legal', () => {
+  let state = publishDecisions(emptyState(), [{
+    id: 'Q1', title: '加缓存吗', options: ['加', '不加'],
+  }], settings).state
+  state = confirmAll(state, { answers: { Q1: '加' } }, settings).state
+
+  const again = publishDecisions(state, [{
+    id: 'Q1', title: '加缓存吗（补充范围）', options: ['加', '不加'],
+  }], settings)
+  assert.notEqual(again.ok, false)
+  assert.equal(again.state.decisions.length, 1)
+})
+
+test('different questions still publish normally', () => {
+  const out = publishDecisions(emptyState(), [
+    { id: 'Q1', title: '加缓存吗', options: ['加', '不加'] },
+    { id: 'Q2', title: '用哪种数据库', options: ['SQLite', 'Postgres'] },
+  ], settings)
+  assert.notEqual(out.ok, false)
+  assert.equal(out.state.decisions.length, 2)
 })
 
 test('discipline text stays compact and carries both chat templates', async () => {
@@ -276,7 +351,7 @@ test('publishing appends timeline entries with per-kind batch numbers', () => {
   assert.equal(state.timeline.length, 1)
   assert.equal(state.timeline[0].kind, 'questions')
   assert.equal(state.timeline[0].batch, 1)
-  state = publishDecisions(state, [{ id: 'Q9', title: 'again', question: 'q', options: ['a'] }], settings).state
+  state = publishDecisions(state, [{ id: 'Q9', title: 'again', question: 'q', options: ['a', 'b'] }], settings).state
   assert.equal(state.timeline[1].kind, 'questions')
   assert.equal(state.timeline[1].batch, 2)
 })
@@ -304,7 +379,7 @@ test('a round closes only when its execution report is recorded', () => {
   state = recordReport(state, '执行报告：改了什么、怎么验证').state
   assert.equal(state.roundDone, true)
   assert.equal(state.timeline.at(-1).kind, 'report')
-  state = publishDecisions(state, [{ id: 'Q9', title: 'next', question: 'q', options: ['a'] }], settings).state
+  state = publishDecisions(state, [{ id: 'Q9', title: 'next', question: 'q', options: ['a', 'b'] }], settings).state
   assert.equal(state.round, 2)
   assert.equal(state.timeline.at(-1).round, 2)
   assert.equal(state.timeline.at(-1).batch, 1)
@@ -318,7 +393,7 @@ test('confirming questions never finishes a round that already had a plan', () =
   assert.equal(state.awaitingReport, true)
   state = recordReport(state, '执行报告：本轮已完成，无改动。').state
   // A new question batch in the next cycle: confirming it must not finish it.
-  state = publishDecisions(state, [{ id: 'Q9', title: 'next', question: 'q', options: ['a'] }], settings).state
+  state = publishDecisions(state, [{ id: 'Q9', title: 'next', question: 'q', options: ['a', 'b'] }], settings).state
   state = confirmAll(state, { answers: {} }, settings).state
   assert.equal(state.roundDone, false)
   assert.equal(state.awaitingReport, false)
@@ -342,7 +417,7 @@ test('republishing the same questions adds no new batch', () => {
 
 test('adding one new question records only that item', () => {
   let state = publishDecisions(emptyState(), questions(3), settings).state
-  const next = [...questions(3), { id: 'Q4', title: 'new', question: 'q', options: ['a'] }]
+  const next = [...questions(3), { id: 'Q4', title: 'new', question: 'q', options: ['a', 'b'] }]
   state = publishDecisions(state, next, settings).state
   assert.equal(state.timeline.length, 2)
   assert.equal(state.timeline.at(-1).batch, 2)
@@ -363,7 +438,7 @@ test('a plan settled alongside a requirement still waits for its report', () => 
   state = publishPlan(state, [{ id: 'P1', title: 'step', detail: 'd' }], settings).state
   state = confirmAll(state, { answers: {}, extra: 'more please' }, settings).state
   assert.equal(state.awaitingReport, false)
-  state = publishDecisions(state, [{ id: 'Q9', title: 'q', question: 'q', options: ['a'] }], settings).state
+  state = publishDecisions(state, [{ id: 'Q9', title: 'q', question: 'q', options: ['a', 'b'] }], settings).state
   state = confirmAll(state, { answers: {} }, settings).state
   assert.equal(state.awaitingReport, true)
   state = recordReport(state, '执行报告：本轮已完成，无改动。').state
@@ -393,7 +468,7 @@ test('discard keeps the round as history and starts a fresh one', () => {
   assert.equal(out.state.timeline.at(-1).kind, 'discard')
   assert.equal(out.state.decisions.length, 0)
   assert.equal(out.state.plan.length, 0)
-  const next = publishDecisions(out.state, [{ id: 'Q9', title: 'x' }], settings).state
+  const next = publishDecisions(out.state, [{ id: 'Q9', title: 'x', options: ['a', 'b'] }], settings).state
   assert.equal(next.round, 2)
   assert.equal(next.timeline.at(-1).round, 2)
 })

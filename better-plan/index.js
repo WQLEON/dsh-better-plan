@@ -393,7 +393,7 @@ export function apply(ctx, config) {
     }
     if (kind === 'plan') {
       const outcome = publishPlan(state, items, settings)
-      if (!outcome.ok) {
+      if (outcome.ok === false) {
         return {
           ok: false,
           code: outcome.code,
@@ -407,6 +407,16 @@ export function apply(ctx, config) {
       return { ...outcome.result, persisted: commitState(key, outcome.state) }
     }
     const outcome = publishDecisions(state, items, settings, { userMessage: takeUserMessage(sessionRaw) })
+    if (outcome.ok === false) {
+      return {
+        ok: false,
+        code: outcome.code,
+        message: GATE_MESSAGES[outcome.code],
+        mode: state.mode,
+        revision: state.revision,
+        pendingDecisions: state.decisions.filter((d) => d.status === 'pending').length,
+      }
+    }
     notices.delete(sessionRaw)
     return { ...outcome.result, persisted: commitState(key, outcome.state) }
   }
@@ -672,7 +682,7 @@ export function apply(ctx, config) {
         const kind = body?.kind === 'plan' ? 'plan' : 'decision'
         if (kind === 'plan') {
           const outcome = publishPlan(state, body?.items ?? body?.decisions, settings)
-          if (!outcome.ok) {
+          if (outcome.ok === false) {
             return sendJson(res, 409, {
               ok: false, code: outcome.code, message: GATE_MESSAGES[outcome.code], ...view(state, session),
             })
@@ -682,6 +692,15 @@ export function apply(ctx, config) {
           return sendJson(res, 200, { ...view(outcome.state, session, persisted), ...outcome.result, persisted })
         }
         const outcome = publishDecisions(state, body?.items ?? body?.decisions, settings, { userMessage: takeUserMessage(session.raw) })
+        if (outcome.ok === false) {
+          return sendJson(res, 409, {
+            ok: false,
+            code: outcome.code,
+            error: outcome.code,
+            message: GATE_MESSAGES[outcome.code],
+            ...view(state, session),
+          })
+        }
         notices.delete(session.raw)
         const persisted = commitState(session.key, outcome.state)
         return sendJson(res, 200, { ...view(outcome.state, session, persisted), ...outcome.result, persisted })
@@ -717,7 +736,7 @@ export function apply(ctx, config) {
 
       if (action === 'confirm' || action === 'reject') {
         const outcome = settleOne(state, body, settings)
-        if (!outcome.ok) {
+        if (outcome.ok === false) {
           const status = outcome.code === 'not_found' ? 404 : 400
           return sendJson(res, status, { error: outcome.code })
         }

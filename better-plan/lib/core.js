@@ -102,6 +102,23 @@ function shapeOf(raw) {
   }
 }
 
+/**
+ * Normalized question text for duplicate detection: lowercased, punctuation and
+ * whitespace dropped, filler words removed, so "要不要加缓存？" and
+ * "是否要增加缓存" collapse to one key.
+ */
+export function questionKey(item) {
+  const body = String(item?.question || item?.title || '').toLowerCase()
+  return body
+    .replace(/[\s\p{P}\p{S}]+/gu, '')
+    // Politeness openers and modal verbs carry no meaning for identity.
+    .replace(/^(请问|那么请问|那么|那|请)/u, '')
+    .replace(/(是否|要不要|能否|能不能|需不需要|应不应该|该不该)/gu, '')
+    .replace(/(增加|添加|加入)/gu, '加')
+    .replace(/^要(?=[^要])/u, '')
+    .replace(/(吗|呢|吧|啊|呀|么)+$/u, '')
+}
+
 /** Content fingerprint: if it changes, a previously confirmed item is reopened. */
 export function signatureOf(item) {
   return JSON.stringify([
@@ -386,7 +403,50 @@ export function recomputeMode(state, settings) {
 
 /* ------------------------------------------------------------------ publish */
 
+/**
+ * Reject a decision batch that would leave the user without a usable choice, or
+ * that re-asks something already on file. Returns a gate code, or null.
+ */
+export function validateDecisions(state, items) {
+  const list = Array.isArray(items) ? items : []
+  if (list.length === 0) return 'no_items'
+  let missingOptions = 0
+  for (const raw of list) {
+    const shape = shapeOf(raw)
+    if (shape.options.length < 2) missingOptions += 1
+  }
+  if (missingOptions > 0) return 'missing_options'
+
+  const existing = state?.decisions ?? []
+  const byId = new Set(existing.map((item) => item.id))
+  const bySignature = new Set(existing.map((item) => signatureOf(item)))
+  const byKey = new Map()
+  for (const item of existing) {
+    const key = questionKey(item)
+    if (key && !byKey.has(key)) byKey.set(key, item)
+  }
+
+  const seen = new Set()
+  for (const raw of list) {
+    const shape = shapeOf(raw)
+    const key = questionKey(shape)
+    if (!key) continue
+    // Repeating a key twice inside one batch is always a mistake.
+    if (seen.has(key)) return 'duplicate_question'
+    seen.add(key)
+
+    const candidate = numberFromId(raw?.id, 'Q')
+    const reusesId = candidate !== null && byId.has(`Q${candidate}`)
+    const repeatsContent = bySignature.has(signatureOf(shape))
+    // Re-asking something already stored, under a new id and new wording.
+    if (!reusesId && !repeatsContent && byKey.has(key)) return 'duplicate_question'
+  }
+  return null
+}
+
 export function publishDecisions(state, items, settings, options = {}) {
+  const invalid = validateDecisions(state, items)
+  if (invalid) return { ok: false, code: invalid, state }
   const next = cloneState(state)
   const limit = settings?.maxPerBatch ?? settings?.maxPerRound ?? 10
   startNextRoundIfDone(next)
@@ -441,6 +501,9 @@ export const GATE_MESSAGES = {
   questions_pending: 'Questions are still pending: the user must settle them on the panel before a plan is published.',
   no_answers: 'No settled question round exists yet: publish a question round and let the user settle it first.',
   min_total: 'Not enough questions have been confirmed yet: the configured minimum total must be reached before the plan phase.',
+  no_items: 'Publish at least one question.',
+  missing_options: 'Every question needs at least two real candidate options plus exactly one recommended; the panel is a choice, not an essay prompt.',
+  duplicate_question: 'That question is already on file in this conversation, possibly reworded: reuse its existing id instead of asking it again.',
 }
 
 /**
