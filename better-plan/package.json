@@ -1,6 +1,6 @@
 {
   "name": "better-plan",
-  "version": "0.11.5",
+  "version": "0.11.6",
   "private": true,
   "description": "Two-phase grilling-then-planning agent with a right-sidebar confirmation panel.",
   "license": "MIT",
@@ -9,7 +9,7 @@
   "icon": "icon.svg",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.3"
+    "dsh": ">=0.2.2-rc.5"
   },
   "scripts": {
     "test": "node --test"

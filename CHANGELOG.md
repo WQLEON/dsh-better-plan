@@ -2,6 +2,12 @@
 
 本项目的版本变化。版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## 0.11.6 — 2026-12-02
+
+### 变更
+
+- `engines.dsh` 回到 `>=0.2.2-rc.5`：宿主准入校验已经接入运行时探测（没有 `connection` 服务就回落自检），不必抬高最低版本；`ctx.connection` 在该版本已存在。
+
 ## 0.11.5 — 2026-12-01
 
 ### 变更

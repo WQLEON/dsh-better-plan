@@ -27,7 +27,7 @@ git clone <repo-url> better-plan-workspace
 
 在 DSH 用 `plugin_manager` 的 `install_bundle`，`target` 指向克隆目录下的 `better-plan`（绝对路径），重启 DSH 后刷新页面。发行包 zip 解压后同样把 `target` 指到 `better-plan/`。
 
-要求 DSH ≥ 0.2.3、Node 22+。详见 [better-plan/README.md](better-plan/README.md)。
+要求 DSH ≥ 0.2.2-rc.5、Node 22+。详见 [better-plan/README.md](better-plan/README.md)。
 
 ## 可移植技能
 
